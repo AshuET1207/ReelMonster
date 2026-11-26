@@ -22,7 +22,6 @@ import androidx.lifecycle.ViewModelProvider;
 import com.example.reelmonster.R;
 import com.example.reelmonster.data.DailyStats;
 import com.example.reelmonster.databinding.ActivityMainBinding;
-import com.example.reelmonster.overlay.OverlayService;
 import com.example.reelmonster.tracking.ReelAccessibilityService;
 import com.example.reelmonster.util.TimeFormat;
 

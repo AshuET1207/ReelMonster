@@ -16,7 +16,7 @@ import android.widget.TextView;
  * A speech bubble in its own overlay window, placed beside the monster.
  * The window can never be touched, so taps go straight through to the app below.
  */
-final class SpeechBubble {
+public final class SpeechBubble {
 
     private static final long FADE_MS = 150;
 
