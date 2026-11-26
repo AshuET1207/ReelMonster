@@ -34,6 +34,12 @@ public class DebugLogActivity extends AppCompatActivity {
             com.example.reelmonster.tracking.ReelCounter.get().resetToday();
             refresh();
         });
+
+        binding.btnPlus10.setOnClickListener(v -> {
+            for (int i = 0; i < 10; i++) {
+                com.example.reelmonster.tracking.ReelCounter.get().onNewReel("debug");
+            }
+        });
     }
 
     @Override

@@ -1,311 +1,142 @@
 package com.example.reelmonster.overlay;
 
-import android.animation.ValueAnimator;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.app.Service;
 import android.content.Context;
-import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
-import android.os.Build;
-import android.os.IBinder;
-import android.provider.Settings;
-import android.util.DisplayMetrics;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.ViewConfiguration;
-import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
-
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
-
-import com.example.reelmonster.tracking.ReelAccessibilityService;
-import com.example.reelmonster.util.DiscoveryLog;
-
-import androidx.annotation.Nullable;
-import androidx.core.app.NotificationCompat;
-
-import com.example.reelmonster.R;
-import com.example.reelmonster.ui.MainActivity;
-import com.example.reelmonster.tracking.ReelCounter;
-import android.content.BroadcastReceiver;
-import android.content.IntentFilter;
-
-import androidx.core.content.ContextCompat;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.TextView;
 
 /**
- * Foreground service that owns the floating monster bubble.
- * Drag to move, release to snap to the nearest screen edge, tap to count +1.
+ * A speech bubble in its own overlay window, placed beside the monster.
+ * The window can never be touched, so taps go straight through to the app below.
  */
-public class OverlayService extends Service {
+final class SpeechBubble {
 
-    public static final String ACTION_START = "com.example.reelmonster.action.START";
-    public static final String ACTION_STOP = "com.example.reelmonster.action.STOP";
+    private static final long FADE_MS = 150;
 
-    private static final String CHANNEL_ID = "monster_overlay";
-    private static final int NOTIFICATION_ID = 1;
-    private static final int EDGE_MARGIN_DP = 4;
+    private final Context context;
+    private final WindowManager wm;
+    private final TextView view;
+    private final WindowManager.LayoutParams lp;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable hideRunnable = this::hide;
 
-    /** Simple flag so the UI can show status. Good enough for the prototype. */
-    private static volatile boolean running = false;
+    private boolean attached = false;
+    private int gen = 0;            // bumps on every show/hide so stale fade-outs do nothing
+    private Runnable onDone;
 
-    public static boolean isRunning() {
-        return running;
-    }
+    SpeechBubble(Context context, WindowManager wm) {
+        this.context = context;
+        this.wm = wm;
 
-    private WindowManager windowManager;
-    private WindowManager.LayoutParams params;
-    private MonsterView monster;
-    private ValueAnimator snapAnimator;
-    private final ReelCounter.Listener counterListener = (c, increased) -> {
-        if (monster == null)
-            return;
-        monster.setCount(c);
-        if (increased)
-            monster.bump();
-    };
+        view = new TextView(context);
+        view.setTextColor(0xFF212121);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        view.setPadding(dp(12), dp(8), dp(12), dp(8));
 
-    @Nullable
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFFFFFFF);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(2), 0xFF7C4DFF);
+        view.setBackground(bg);
 
-    private final BroadcastReceiver dateReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            // Midnight, manual clock change or time zone change: reload today's row.
-            ReelCounter.get().refresh();
-        }
-    };
-
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        // Must be called quickly after startForegroundService().
-        promoteToForeground();
-
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        if (monster == null) {
-            addBubble();
-        }
-        running = true;
-        return START_NOT_STICKY;
-    }
-
-    @Override
-    public void onDestroy() {
-        running = false;
-        ReelCounter.get().removeListener(counterListener);
-        if (snapAnimator != null) {
-            snapAnimator.cancel();
-        }
-        if (monster != null && windowManager != null) {
-            try {
-                windowManager.removeView(monster);
-                unregisterReceiver(dateReceiver);
-            } catch (IllegalArgumentException ignored) {
-                // View was already gone.
-            }
-            monster = null;
-        }
-        super.onDestroy();
-    }
-
-    // ---------------------------------------------------------------- bubble
-
-    private void addBubble() {
-        windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-
-        monster = new MonsterView(this);
-        monster.setCount(ReelCounter.get().getCount());
-        ReelCounter.get().addListener(counterListener);
-
-        ReelCounter.get().refresh();
-
-        IntentFilter dateFilter = new IntentFilter();
-        dateFilter.addAction(Intent.ACTION_DATE_CHANGED);
-        dateFilter.addAction(Intent.ACTION_TIME_CHANGED);
-        dateFilter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-        ContextCompat.registerReceiver(this, dateReceiver, dateFilter,
-                ContextCompat.RECEIVER_NOT_EXPORTED);
-
-        params = new WindowManager.LayoutParams(
+        lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.START;
-        params.x = screen().widthPixels - monster.getSizePx() - dp(EDGE_MARGIN_DP);
-        params.y = screen().heightPixels / 3;
-
-        monster.setOnTouchListener(new DragListener());
-        windowManager.addView(monster, params);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        // Android 12+ blocks taps that pass through overlays more than 80% opaque.
+        lp.alpha = 0.8f;
     }
 
-    private void onTap() {
-        monster.bump();
-        DiscoveryLog.add("MARK tap");
-    }
+    /** @param done runs once when this bubble disappears or is replaced. */
+    void show(String text, int monsterX, int monsterY, int monsterSize,
+              long durationMs, Runnable done) {
+        finishPrevious();
+        gen++;
+        handler.removeCallbacks(hideRunnable);
+        view.animate().cancel();
+        onDone = done;
 
-    private void snapToEdge() {
-        int size = monster.getSizePx();
-        int margin = dp(EDGE_MARGIN_DP);
-        int screenW = screen().widthPixels;
-        boolean goLeft = params.x + size / 2 < screenW / 2;
-        int targetX = goLeft ? margin : screenW - size - margin;
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        int gap = dp(6);
+        int maxW = Math.max(dp(120),
+                Math.min(dp(220), dm.widthPixels - monsterSize - gap - dp(8)));
 
-        if (snapAnimator != null) {
-            snapAnimator.cancel();
-        }
-        snapAnimator = ValueAnimator.ofInt(params.x, targetX);
-        snapAnimator.setDuration(200);
-        snapAnimator.setInterpolator(new DecelerateInterpolator());
-        snapAnimator.addUpdateListener(a -> {
-            if (monster == null || !monster.isAttachedToWindow()) {
-                return;
-            }
-            params.x = (int) a.getAnimatedValue();
-            windowManager.updateViewLayout(monster, params);
-        });
-        snapAnimator.start();
-    }
+        view.setMaxWidth(maxW);
+        view.setText(text);
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int bw = view.getMeasuredWidth();
+        int bh = view.getMeasuredHeight();
 
-    private class DragListener implements View.OnTouchListener {
-        private final int touchSlop = ViewConfiguration.get(OverlayService.this).getScaledTouchSlop();
-        private final Handler handler = new Handler(Looper.getMainLooper());
-        private int startX;
-        private int startY;
-        private float downRawX;
-        private float downRawY;
-        private boolean dragging;
-        private boolean longPressed;
+        boolean monsterOnRight = monsterX + monsterSize / 2 > dm.widthPixels / 2;
+        int x = monsterOnRight ? monsterX - bw - gap : monsterX + monsterSize + gap;
+        lp.x = clamp(x, 0, dm.widthPixels - bw);
+        lp.y = clamp(monsterY + monsterSize / 2 - bh / 2, 0, dm.heightPixels - bh);
 
-        private final Runnable longPress = () -> {
-            longPressed = true;
-            monster.bump();
-            DiscoveryLog.add("MARK long-press");
-            ReelAccessibilityService.dumpNow();
-        };
-
-        @Override
-        public boolean onTouch(View v, MotionEvent e) {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    if (snapAnimator != null) {
-                        snapAnimator.cancel();
-                    }
-                    startX = params.x;
-                    startY = params.y;
-                    downRawX = e.getRawX();
-                    downRawY = e.getRawY();
-                    dragging = false;
-                    longPressed = false;
-                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
-                    return true;
-
-                case MotionEvent.ACTION_MOVE: {
-                    float dx = e.getRawX() - downRawX;
-                    float dy = e.getRawY() - downRawY;
-                    if (!dragging && Math.hypot(dx, dy) > touchSlop) {
-                        dragging = true;
-                        handler.removeCallbacks(longPress);
-                    }
-                    if (dragging) {
-                        DisplayMetrics s = screen();
-                        int size = monster.getSizePx();
-                        params.x = clamp(startX + Math.round(dx), 0, s.widthPixels - size);
-                        params.y = clamp(startY + Math.round(dy), 0, s.heightPixels - size);
-                        windowManager.updateViewLayout(monster, params);
-                    }
-                    return true;
-                }
-
-                case MotionEvent.ACTION_UP:
-                    handler.removeCallbacks(longPress);
-                    if (dragging) {
-                        snapToEdge();
-                    } else if (!longPressed) {
-                        v.performClick();
-                        onTap();
-                    }
-                    return true;
-
-                case MotionEvent.ACTION_CANCEL:
-                    handler.removeCallbacks(longPress);
-                    if (dragging) {
-                        snapToEdge();
-                    }
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
-    }
-
-    // ----------------------------------------------------------- notification
-
-    private void promoteToForeground() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW);
-        nm.createNotificationChannel(channel);
-
-        PendingIntent open = PendingIntent.getActivity(
-                this, 0, new Intent(this, MainActivity.class),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-
-        Intent stopIntent = new Intent(this, OverlayService.class).setAction(ACTION_STOP);
-        PendingIntent stop = PendingIntent.getService(
-                this, 1, stopIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(R.string.notification_title))
-                .setContentText(getString(R.string.notification_text))
-                .setContentIntent(open)
-                .addAction(0, getString(R.string.stop), stop)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .build();
-
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        if (!attached) {
+            view.setAlpha(0f);
+            wm.addView(view, lp);
+            attached = true;
         } else {
-            startForeground(NOTIFICATION_ID, notification);
+            wm.updateViewLayout(view, lp);
         }
+        view.animate().alpha(1f).setDuration(FADE_MS).start();
+        handler.postDelayed(hideRunnable, durationMs);
     }
 
-    // ---------------------------------------------------------------- helpers
-
-    private DisplayMetrics screen() {
-        return getResources().getDisplayMetrics();
+    void hide() {
+        handler.removeCallbacks(hideRunnable);
+        finishPrevious();
+        if (!attached) return;
+        final int g = ++gen;
+        view.animate().alpha(0f).setDuration(FADE_MS).withEndAction(() -> {
+            if (g == gen) removeNow();
+        }).start();
     }
 
-    private int dp(int value) {
-        return Math.round(value * screen().density);
+    /** Removes the window without callbacks. Call when the service stops. */
+    void destroy() {
+        handler.removeCallbacks(hideRunnable);
+        gen++;
+        view.animate().cancel();
+        onDone = null;
+        removeNow();
+    }
+
+    private void finishPrevious() {
+        Runnable d = onDone;
+        onDone = null;
+        if (d != null) d.run();
+    }
+
+    private void removeNow() {
+        if (!attached) return;
+        try {
+            wm.removeView(view);
+        } catch (IllegalArgumentException ignored) {
+            // Already gone.
+        }
+        attached = false;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * context.getResources().getDisplayMetrics().density);
     }
 
     private static int clamp(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
+        return Math.max(min, Math.min(Math.max(min, max), v));
     }
 }

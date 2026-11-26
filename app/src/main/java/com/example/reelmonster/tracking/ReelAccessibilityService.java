@@ -9,8 +9,6 @@ import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import main.java.com.example.reelmonster.tracking.DetectorRules;
-import main.java.com.example.reelmonster.tracking.ReelDetector;
 
 import com.example.reelmonster.util.DiscoveryLog;
 
