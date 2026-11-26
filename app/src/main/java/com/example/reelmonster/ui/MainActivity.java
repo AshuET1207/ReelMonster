@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import com.example.reelmonster.overlay.OverLayService;
+import com.example.reelmonster.overlay.OverlayService;
 
 /** Dashboard: today's numbers, the 7-day chart and a setup status card. */
 public class MainActivity extends AppCompatActivity {
