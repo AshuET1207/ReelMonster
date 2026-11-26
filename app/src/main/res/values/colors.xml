@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="monster_purple">#7C4DFF</color>
+    <color name="monster_purple_dark">#512DA8</color>
+    <color name="status_ok">#43A047</color>
+    <color name="status_bad">#E53935</color>
+</resources>

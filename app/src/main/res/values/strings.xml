@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name">Reel Monster</string>
+    <string name="today">Reels today</string>
+    <string name="time_lost">Time lost</string>
+    <string name="accessibility_desc">Counts Reels and Shorts you watch in Instagram and YouTube so
+        the monster can react. Only screen structure is read. Nothing leaves your phone.</string>
+
+    <string name="channel_name">Monster overlay</string>
+    <string name="notification_title">Reel Monster is awake</string>
+    <string name="notification_text">Tap to open the app.</string>
+    <string name="stop">Stop</string>
+
+    <string name="grant_overlay">Grant overlay permission</string>
+    <string name="start_monster">Start monster</string>
+    <string name="stop_monster">Stop monster</string>
+    <string name="status_format">Overlay permission: %1$s\nMonster: %2$s\nAccessibility service:
+        %3$s</string>
+    <string name="connected">connected</string>
+    <string name="not_connected">not connected</string>
+    <string name="open_accessibility">Open accessibility settings</string>
+    <string name="open_debug_log">Open debug log</string>
+    <string name="granted">granted</string>
+    <string name="missing">missing</string>
+    <string name="running">running</string>
+    <string name="stopped">stopped</string>
+
+    <string name="last_7_days">Last 7 days</string>
+    <string name="week_summary">%1$d reels · %2$s lost this week</string>
+    <string name="estimated">estimated</string>
+    <string name="status_title">Setup</string>
+    <string name="all_set">Everything is on. The monster is watching.</string>
+    <string name="setup_needed">Setup needed. Fix the items below.</string>
+    <string name="row_overlay">Display over other apps</string>
+    <string name="row_accessibility">Accessibility (reel counting)</string>
+    <string name="row_bubble">Monster bubble</string>
+    <string name="fix">Fix</string>
+    <string name="open_settings">Open settings</string>
+    <string name="needs_overlay_toast">Grant the overlay permission first.</string>
+</resources>
