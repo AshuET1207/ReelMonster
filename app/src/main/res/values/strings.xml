@@ -3,8 +3,30 @@
     <string name="today">Reels today</string>
     <string name="time_lost">Time lost</string>
     <string name="accessibility_desc">Counts Reels and Shorts you watch in Instagram and YouTube so
-        the monster can react. Only screen structure is read. Nothing leaves your phone.</string>
+        the monster can react, and notices when you leave those apps. Screen structure is read only
+        inside those two apps. Nothing leaves your phone.</string>
 
+    <string name="row_battery">Battery optimization</string>
+    <string name="unrestricted">unrestricted</string>
+    <string name="optimized">optimized (may be stopped)</string>
+    <string name="open_settings_screen">Settings</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="monster_switch">Show the monster</string>
+    <string name="monster_switch_desc">Turn off to hide the bubble. Reels are still counted.</string>
+    <string name="always_switch">Show everywhere</string>
+    <string name="always_switch_desc">By default the monster only appears over Instagram and
+        YouTube.</string>
+    <string name="reset_today">Reset today’s count</string>
+    <string name="reset_title">Reset today?</string>
+    <string name="reset_message">This deletes today’s count and time lost. Other days are kept.</string>
+    <string name="reset">Reset</string>
+    <string name="battery_title">Keep the monster alive</string>
+    <string name="battery_help">Some phones (Xiaomi, Oppo, Vivo, OnePlus, Huawei, Samsung) stop
+        background apps aggressively. Set this app’s battery mode to “Unrestricted” or “No
+        restrictions”, and turn on “Autostart” if your phone has it.</string>
+    <string name="battery_fix">Exempt from battery optimization</string>
+    <string name="dont_kill">Steps for your phone (dontkillmyapp.com)</string>
     <string name="channel_name">Monster overlay</string>
     <string name="notification_title">Reel Monster is awake</string>
     <string name="notification_text">Tap to open the app.</string>

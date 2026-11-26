@@ -1,7 +1,9 @@
 package com.example.reelmonster.tracking;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
@@ -10,30 +12,40 @@ import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import com.example.reelmonster.overlay.OverlayLauncher;
 import com.example.reelmonster.util.DiscoveryLog;
 
 /**
- * Note: AccessibilityNodeInfo.recycle() is skipped on purpose to keep the spike
- * short. On Android 12 and older that only adds a little GC churn.
+ * Two modes:
+ *  - idle:   only window-change events (cheap). Used to notice when Instagram/YouTube comes to the front.
+ *  - active: scroll, select and content events too. Used while one of the two apps is in front.
+ * The real foreground app is read from the active window, not from event packages.
  */
 public class ReelAccessibilityService extends AccessibilityService {
 
     private static final String PKG_IG = "com.instagram.android";
     private static final String PKG_YT = "com.google.android.youtube";
 
-    private static final long SETTLE_DELAY_MS = 600;
+    private static final long FG_DEBOUNCE_MS = 250;
+    private static final long FG_RETRY_MS = 400;
+    private static final int FG_MAX_RETRIES = 3;
+
+    private static final int IDLE_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+    private static final int ACTIVE_TYPES = IDLE_TYPES
+            | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            | AccessibilityEvent.TYPE_VIEW_SCROLLED
+            | AccessibilityEvent.TYPE_VIEW_SELECTED;
+
     private static final int MAX_NODES = 250;
     private static final int MAX_DEPTH = 30;
 
     private static volatile ReelAccessibilityService instance;
 
-    private ReelDetector detector;
-
     public static boolean isConnected() {
         return instance != null;
     }
 
-    /** Dump the current screen's tree now (called from the bubble long-press). */
+    /** Dump the current screen's tree now (bubble long-press). Handy after an app update. */
     public static void dumpNow() {
         ReelAccessibilityService s = instance;
         if (s == null) {
@@ -44,108 +56,135 @@ public class ReelAccessibilityService extends AccessibilityService {
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable settledDump = () -> dumpTree("SETTLED");
+    private final Runnable foregroundCheck = this::checkForeground;
+    private ReelDetector detector;
+    private int fgRetries = 0;
 
-    private String lastContentKey = "";
-    private int contentRepeats = 0;
+    // ---------------------------------------------------------------- lifecycle
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
-        DiscoveryLog.add("=== service connected (sdk " + Build.VERSION.SDK_INT + ") ===");
         detector = new ReelDetector(this);
+
+        ForegroundTracker.get().set(false);
+        setEventMode(false);
+
+        DiscoveryLog.add("=== service connected sdk=" + Build.VERSION.SDK_INT
+                + " IG=" + versionOf(PKG_IG) + " YT=" + versionOf(PKG_YT) + " ===");
+
+        ReelCounter.get().refresh();
+        OverlayLauncher.startIfWanted(this);
+        scheduleForegroundCheck();
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
-        instance = null;
-        if (detector != null) {
-            detector.stop();
-            detector = null;
-        }
+        shutdown();
         return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
+        shutdown();
+        super.onDestroy();
+    }
+
+    private void shutdown() {
         instance = null;
-        handler.removeCallbacks(settledDump);
+        handler.removeCallbacksAndMessages(null);
         if (detector != null) {
             detector.stop();
             detector = null;
         }
-        super.onDestroy();
+        // Counting has stopped, so the bubble should go away too.
+        ForegroundTracker.get().set(false);
     }
 
     @Override
     public void onInterrupt() {
     }
 
-    // ----------------------------------------------------------------- events
+    // ------------------------------------------------------------------- events
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
-        if (e == null || e.getPackageName() == null)
-            return;
+        if (e == null || e.getPackageName() == null) return;
         String pkg = e.getPackageName().toString();
-        if (!isTarget(pkg))
-            return;
+        boolean target = isTarget(pkg);
+
+        // A window changed. Re-check who is in front, unless this is just a pop-up
+        // inside the app we already know is in front.
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && !(target && ForegroundTracker.get().isInTarget())) {
+            scheduleForegroundCheck();
+        }
+
+        if (!target) return;
+
         if (detector != null) {
             detector.onEvent(e);
         }
-        if (!DetectorRules.DISCOVERY_LOGGING) {
-            return; // skip the verbose Stage 3 logging and tree dumps
-        }
-
-        int type = e.getEventType();
-        String name = AccessibilityEvent.eventTypeToString(type).replace("TYPE_", "");
-        String src = describeSource(e);
-        String cls = shortClass(e.getClassName());
-
-        // Content-changed events fire constantly (progress bars etc.).
-        // Collapse identical consecutive ones into a single line.
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            String key = cls + "|" + src + "|" + e.getContentChangeTypes();
-            if (key.equals(lastContentKey)) {
-                contentRepeats++;
-                return;
-            }
-            lastContentKey = key;
-            String dup = contentRepeats > 0 ? "  [previous line repeated +" + contentRepeats + "]" : "";
-            contentRepeats = 0;
-            DiscoveryLog.add(name + " " + shortPkg(pkg) + " cls=" + cls + " " + src
-                    + " changeTypes=" + e.getContentChangeTypes() + dup);
-            return;
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(name).append(' ').append(shortPkg(pkg))
-                .append(" cls=").append(cls).append(' ').append(src);
-
-        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            sb.append(" scrollY=").append(e.getScrollY());
-            if (Build.VERSION.SDK_INT >= 28) {
-                sb.append(" dY=").append(e.getScrollDeltaY());
-            }
-            sb.append(" idx=").append(e.getFromIndex()).append('-').append(e.getToIndex())
-                    .append(" of=").append(e.getItemCount());
-        } else if (type == AccessibilityEvent.TYPE_VIEW_SELECTED) {
-            sb.append(" idx=").append(e.getCurrentItemIndex())
-                    .append(" of=").append(e.getItemCount());
-        }
-        DiscoveryLog.add(sb.toString());
-
-        // A swipe usually shows up as one of these. Dump the tree once things settle.
-        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED
-                || type == AccessibilityEvent.TYPE_VIEW_SELECTED
-                || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            handler.removeCallbacks(settledDump);
-            handler.postDelayed(settledDump, SETTLE_DELAY_MS);
+        if (DetectorRules.DISCOVERY_LOGGING) {
+            logEvent(e, pkg);
         }
     }
 
-    // ------------------------------------------------------------- tree dump
+    // --------------------------------------------------------------- foreground
+
+    private void scheduleForegroundCheck() {
+        fgRetries = 0;
+        handler.removeCallbacks(foregroundCheck);
+        handler.postDelayed(foregroundCheck, FG_DEBOUNCE_MS);
+    }
+
+    private void checkForeground() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            // Mid-transition. Try again shortly.
+            if (fgRetries++ < FG_MAX_RETRIES) {
+                handler.postDelayed(foregroundCheck, FG_RETRY_MS);
+            }
+            return;
+        }
+        CharSequence pkg = root.getPackageName();
+        applyForeground(pkg != null && isTarget(pkg.toString()));
+    }
+
+    private void applyForeground(boolean inTarget) {
+        if (inTarget == ForegroundTracker.get().isInTarget()) return;
+
+        DiscoveryLog.add("FOREGROUND " + (inTarget ? "target app" : "other app"));
+        ForegroundTracker.get().set(inTarget);
+        setEventMode(inTarget);
+
+        if (inTarget) {
+            OverlayLauncher.startIfWanted(this);   // revives the bubble if it was killed
+            if (detector != null) detector.poke();
+        } else if (detector != null) {
+            detector.reset();
+        }
+    }
+
+    private void setEventMode(boolean active) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;
+        int types = active ? ACTIVE_TYPES : IDLE_TYPES;
+        if (info.eventTypes == types) return;
+        info.eventTypes = types;
+        setServiceInfo(info);
+    }
+
+    // ------------------------------------------------------------------ logging
+
+    private void logEvent(AccessibilityEvent e, String pkg) {
+        AccessibilityNodeInfo n = e.getSource();
+        String src = n == null ? "-"
+                : shortId(n.getViewIdResourceName()) + "/" + shortClass(n.getClassName());
+        DiscoveryLog.add(AccessibilityEvent.eventTypeToString(e.getEventType()).replace("TYPE_", "")
+                + " " + shortPkg(pkg) + " cls=" + shortClass(e.getClassName()) + " src=" + src);
+    }
 
     private void dumpTree(String reason) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -161,39 +200,29 @@ public class ReelAccessibilityService extends AccessibilityService {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         DiscoveryLog.add("TREE(" + reason + ") " + shortPkg(pkg)
                 + " screen=" + dm.widthPixels + "x" + dm.heightPixels);
-        int[] count = { 0 };
+        int[] count = {0};
         walk(root, 0, dm, count);
         DiscoveryLog.add("TREE end, visited " + count[0] + " nodes");
     }
 
-    /**
-     * Prints only nodes that carry an ID, are scrollable, or are selected, and are
-     * visible.
-     */
+    /** Prints only visible nodes that have an ID, scroll, or are selected. Text is logged as hash only. */
     private void walk(AccessibilityNodeInfo n, int depth, DisplayMetrics dm, int[] count) {
-        if (n == null || count[0] >= MAX_NODES || depth > MAX_DEPTH)
-            return;
+        if (n == null || count[0] >= MAX_NODES || depth > MAX_DEPTH) return;
         count[0]++;
 
         String id = n.getViewIdResourceName();
-        boolean interesting = id != null || n.isScrollable() || n.isSelected();
-
-        if (interesting && n.isVisibleToUser()) {
+        if ((id != null || n.isScrollable() || n.isSelected()) && n.isVisibleToUser()) {
             Rect r = new Rect();
             n.getBoundsInScreen(r);
-            long screenArea = (long) dm.widthPixels * dm.heightPixels;
-            long cover = screenArea == 0 ? 0 : (long) r.width() * r.height() * 100 / screenArea;
+            long screen = (long) dm.widthPixels * dm.heightPixels;
+            long cover = screen == 0 ? 0 : (long) r.width() * r.height() * 100 / screen;
 
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < Math.min(depth, 10); i++)
-                sb.append("  ");
-            sb.append('d').append(depth).append(' ')
-                    .append(shortClass(n.getClassName()))
+            for (int i = 0; i < Math.min(depth, 10); i++) sb.append("  ");
+            sb.append('d').append(depth).append(' ').append(shortClass(n.getClassName()))
                     .append(" id=").append(shortId(id));
-            if (n.isScrollable())
-                sb.append(" [scrollable]");
-            if (n.isSelected())
-                sb.append(" [selected]");
+            if (n.isScrollable()) sb.append(" [scrollable]");
+            if (n.isSelected()) sb.append(" [selected]");
             sb.append(' ').append(r.flattenToString()).append(" cover=").append(cover).append('%');
             appendSig(sb, " text", n.getText());
             appendSig(sb, " desc", n.getContentDescription());
@@ -205,21 +234,20 @@ public class ReelAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Logs length and hash only, never the text itself. Same hash = same text. */
     private static void appendSig(StringBuilder sb, String label, CharSequence value) {
-        if (value == null || value.length() == 0)
-            return;
+        if (value == null || value.length() == 0) return;
         sb.append(label).append("=len").append(value.length())
-                .append("#").append(Integer.toHexString(value.toString().hashCode()));
+                .append('#').append(Integer.toHexString(value.toString().hashCode()));
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ------------------------------------------------------------------ helpers
 
-    private static String describeSource(AccessibilityEvent e) {
-        AccessibilityNodeInfo n = e.getSource();
-        if (n == null)
-            return "src=none";
-        return "src=" + shortId(n.getViewIdResourceName()) + "/" + shortClass(n.getClassName());
+    private String versionOf(String pkg) {
+        try {
+            return getPackageManager().getPackageInfo(pkg, 0).versionName;
+        } catch (PackageManager.NameNotFoundException ex) {
+            return "not installed";
+        }
     }
 
     private static boolean isTarget(String pkg) {
@@ -227,24 +255,20 @@ public class ReelAccessibilityService extends AccessibilityService {
     }
 
     private static String shortPkg(String pkg) {
-        if (PKG_IG.equals(pkg))
-            return "IG";
-        if (PKG_YT.equals(pkg))
-            return "YT";
+        if (PKG_IG.equals(pkg)) return "IG";
+        if (PKG_YT.equals(pkg)) return "YT";
         return pkg;
     }
 
     private static String shortClass(CharSequence cls) {
-        if (cls == null)
-            return "-";
+        if (cls == null) return "-";
         String s = cls.toString();
         int dot = s.lastIndexOf('.');
         return dot >= 0 ? s.substring(dot + 1) : s;
     }
 
     private static String shortId(String id) {
-        if (id == null)
-            return "-";
+        if (id == null) return "-";
         int slash = id.indexOf(":id/");
         return slash >= 0 ? id.substring(slash + 4) : id;
     }

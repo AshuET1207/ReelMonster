@@ -15,7 +15,8 @@ import android.view.animation.LinearInterpolator;
 import java.util.Random;
 
 /**
- * The monster. The view is 1.2x the body size so squishing and bobbing happen inside it.
+ * The monster. The view is 1.2x the body size so squishing and bobbing happen
+ * inside it.
  * Dragging and tapping are handled by OverlayService.
  */
 public class MonsterView extends View {
@@ -54,7 +55,7 @@ public class MonsterView extends View {
     private boolean blinking = false;
 
     private float bobPhase = 0f;
-    private float squishT = 1f;       // 1 = no squish running
+    private float squishT = 1f; // 1 = no squish running
     private float squishStrength = 1f;
     private ValueAnimator idleAnim;
     private ValueAnimator squishAnim;
@@ -135,7 +136,8 @@ public class MonsterView extends View {
     /** Boing. 1 = normal reel, 2 = big (stage change), 0.8 = gentle poke. */
     public void bump(float strength) {
         squishStrength = strength;
-        if (squishAnim != null) squishAnim.cancel();
+        if (squishAnim != null)
+            squishAnim.cancel();
         squishAnim = ValueAnimator.ofFloat(0f, 1f);
         squishAnim.setDuration(340);
         squishAnim.addUpdateListener(a -> {
@@ -164,8 +166,10 @@ public class MonsterView extends View {
 
     @Override
     protected void onDetachedFromWindow() {
-        if (idleAnim != null) idleAnim.cancel();
-        if (squishAnim != null) squishAnim.cancel();
+        if (idleAnim != null)
+            idleAnim.cancel();
+        if (squishAnim != null)
+            squishAnim.cancel();
         handler.removeCallbacks(blinkOn);
         handler.removeCallbacks(blinkOff);
         blinking = false;
@@ -187,14 +191,14 @@ public class MonsterView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float v = getWidth();
-        float s = v / PAD;               // side of the body square
+        float s = v / PAD; // side of the body square
         float off = (v - s) / 2f;
         float k = squish();
         float bob = (float) Math.sin(bobPhase * 2 * Math.PI) * 0.02f * s;
 
         canvas.save();
         canvas.translate(off, off + bob);
-        canvas.scale(1f + k, 1f - k, s / 2f, s * 0.92f);   // squish around the "feet"
+        canvas.scale(1f + k, 1f - k, s / 2f, s * 0.92f); // squish around the "feet"
         drawEars(canvas, s);
         canvas.drawCircle(s * 0.5f, s * 0.52f, s * 0.40f, body);
         if (look.cheeks) {
@@ -209,7 +213,8 @@ public class MonsterView extends View {
 
     /** Damped wobble: positive squashes vertically, negative stretches. */
     private float squish() {
-        if (squishT >= 1f) return 0f;
+        if (squishT >= 1f)
+            return 0f;
         return (float) (Math.sin(squishT * 3 * Math.PI) * (1 - squishT)) * 0.15f * squishStrength;
     }
 
@@ -223,7 +228,7 @@ public class MonsterView extends View {
         mouthStroke.setStrokeWidth(s * 0.035f);
         bag.setStrokeWidth(s * 0.03f);
 
-        for (float ex : new float[]{s * 0.38f, s * 0.62f}) {
+        for (float ex : new float[] { s * 0.38f, s * 0.62f }) {
             if (blinking) {
                 c.drawLine(ex - s * 0.08f, ey, ex + s * 0.08f, ey, mouthStroke);
                 continue;
@@ -314,5 +319,18 @@ public class MonsterView extends View {
         badgeText.setTextSize(size);
         Paint.FontMetrics fm = badgeText.getFontMetrics();
         c.drawText(text, bx, by - (fm.ascent + fm.descent) / 2f, badgeText);
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (idleAnim == null)
+            return;
+        if (visibility == View.VISIBLE) {
+            if (idleAnim.isPaused())
+                idleAnim.resume();
+        } else if (idleAnim.isRunning()) {
+            idleAnim.pause();
+        }
     }
 }

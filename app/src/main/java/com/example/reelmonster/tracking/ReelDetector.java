@@ -15,7 +15,10 @@ import com.example.reelmonster.util.DiscoveryLog;
 
 import java.util.Locale;
 
-/** Decides when the user has moved to a new reel. All tunables are in DetectorRules. */
+/**
+ * Decides when the user has moved to a new reel. All tunables are in
+ * DetectorRules.
+ */
 public class ReelDetector {
 
     private final AccessibilityService service;
@@ -32,6 +35,8 @@ public class ReelDetector {
     private boolean scheduled = false;
     private long burstStart = 0;
 
+    private long surfaceExitAt = 0;
+
     public ReelDetector(AccessibilityService service) {
         this.service = service;
     }
@@ -41,13 +46,28 @@ public class ReelDetector {
         scheduled = false;
     }
 
+    /** Look at the screen once, e.g. right after entering Instagram or YouTube. */
+    public void poke() {
+        schedule(false);
+    }
+
+    /**
+     * The user left the app. Forget the surface but keep the last reel, so
+     * returning to it does not recount.
+     */
+    public void reset() {
+        stop();
+        exitSurface("left app");
+    }
     // ----------------------------------------------------------------- events
 
     public void onEvent(AccessibilityEvent e) {
         CharSequence pkg = e.getPackageName();
-        if (pkg == null) return;
+        if (pkg == null)
+            return;
         Rule rule = DetectorRules.forPackage(pkg.toString());
-        if (rule == null) return;
+        if (rule == null)
+            return;
 
         switch (e.getEventType()) {
             case AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED:
@@ -74,8 +94,8 @@ public class ReelDetector {
     }
 
     /**
-     * restart=true  : debounce, push the check back while the swipe is still moving
-     *                 (but never beyond MAX_WAIT_MS after the burst began).
+     * restart=true : debounce, push the check back while the swipe is still moving
+     * (but never beyond MAX_WAIT_MS after the burst began).
      * restart=false : throttle, keep an existing timer, otherwise start one.
      */
     private void schedule(boolean restart) {
@@ -95,7 +115,8 @@ public class ReelDetector {
     private void evaluate() {
         scheduled = false;
         AccessibilityNodeInfo root = service.getRootInActiveWindow();
-        if (root == null) return;
+        if (root == null)
+            return;
         try {
             CharSequence pkg = root.getPackageName();
             Rule rule = pkg == null ? null : DetectorRules.forPackage(pkg.toString());
@@ -128,6 +149,10 @@ public class ReelDetector {
             onSurface = true;
             long now = SystemClock.uptimeMillis();
 
+            if (entering && now - surfaceExitAt > DetectorRules.REENTER_FORGET_MS) {
+                lastFingerprint = 0;
+            }
+
             if (scan.fingerprint != 0) {
                 // Strategy A: the reel's identity changed.
                 if (scan.fingerprint != lastFingerprint) {
@@ -157,9 +182,9 @@ public class ReelDetector {
     private void exitSurface(String why) {
         if (onSurface) {
             DiscoveryLog.add("EXIT reels surface (" + why + ")");
+            surfaceExitAt = SystemClock.uptimeMillis();
         }
         onSurface = false;
-        lastFingerprint = 0;
         pendingGesture = false;
     }
 
@@ -173,19 +198,24 @@ public class ReelDetector {
         int fingerprint;
     }
 
-    /** Walks VISIBLE nodes only. Invisible subtrees (off-screen pages) are skipped. */
+    /**
+     * Walks VISIBLE nodes only. Invisible subtrees (off-screen pages) are skipped.
+     */
     private void walk(AccessibilityNodeInfo n, int depth, Rule rule, DisplayMetrics dm,
-                      Scan scan, int[] visited) {
+            Scan scan, int[] visited) {
         if (n == null || visited[0]++ >= DetectorRules.MAX_NODES || depth > DetectorRules.MAX_DEPTH) {
             return;
         }
-        if (!n.isVisibleToUser()) return;
+        if (!n.isVisibleToUser())
+            return;
 
         String id = n.getViewIdResourceName();
         if (id != null) {
             String lid = id.toLowerCase(Locale.ROOT);
-            if (matchesAny(lid, rule.excludeIds)) scan.excluded = true;
-            if (matchesAny(lid, rule.surfaceIds)) scan.surfaceHit = true;
+            if (matchesAny(lid, rule.excludeIds))
+                scan.excluded = true;
+            if (matchesAny(lid, rule.surfaceIds))
+                scan.surfaceHit = true;
             if (matchesAny(lid, rule.identityIds)) {
                 scan.identityNodes++;
                 // Sum is order-independent. Only hashes are kept, never the text.
@@ -212,10 +242,10 @@ public class ReelDetector {
 
     private boolean isPageSized(AccessibilityEvent e) {
         AccessibilityNodeInfo src = e.getSource();
-        if (src == null) return true; // cannot tell, give it the benefit of the doubt
+        if (src == null)
+            return true; // cannot tell, give it the benefit of the doubt
         try {
-            return coverPercent(src, service.getResources().getDisplayMetrics())
-                    >= DetectorRules.MIN_PAGER_COVER;
+            return coverPercent(src, service.getResources().getDisplayMetrics()) >= DetectorRules.MIN_PAGER_COVER;
         } finally {
             recycleQuietly(src);
         }
@@ -225,13 +255,15 @@ public class ReelDetector {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         long screen = (long) dm.widthPixels * dm.heightPixels;
-        if (screen == 0) return 0;
+        if (screen == 0)
+            return 0;
         return (int) ((long) Math.max(0, r.width()) * Math.max(0, r.height()) * 100 / screen);
     }
 
     private static boolean matchesAny(String haystack, String[] hints) {
         for (String h : hints) {
-            if (haystack.contains(h)) return true;
+            if (haystack.contains(h))
+                return true;
         }
         return false;
     }

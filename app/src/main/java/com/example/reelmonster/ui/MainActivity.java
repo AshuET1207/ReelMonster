@@ -34,6 +34,8 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.example.reelmonster.overlay.OverlayService;
+import com.example.reelmonster.overlay.OverlayLauncher;
+import com.example.reelmonster.util.BatteryHelper;
 
 /** Dashboard: today's numbers, the 7-day chart and a setup status card. */
 public class MainActivity extends AppCompatActivity {
@@ -41,12 +43,15 @@ public class MainActivity extends AppCompatActivity {
     private ActivityMainBinding binding;
     private DashboardViewModel vm;
 
-    private final ActivityResultLauncher<String> notificationPermission =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+    private final ActivityResultLauncher<String> notificationPermission = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
                 // The service runs either way; without this the notification is just hidden.
             });
 
-    /** Midnight, manual clock change or time zone change: move the dashboard to the new day. */
+    /**
+     * Midnight, manual clock change or time zone change: move the dashboard to the
+     * new day.
+     */
     private final BroadcastReceiver dateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -72,13 +77,15 @@ public class MainActivity extends AppCompatActivity {
                 new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName()))));
 
-        binding.btnAccessibility.setOnClickListener(v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        binding.btnAccessibility
+                .setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
         binding.btnToggle.setOnClickListener(v -> toggleMonster());
 
-        binding.btnDebug.setOnClickListener(v ->
-                startActivity(new Intent(this, DebugLogActivity.class)));
+        binding.btnDebug.setOnClickListener(v -> startActivity(new Intent(this, DebugLogActivity.class)));
+
+        binding.btnBattery.setOnClickListener(v -> BatteryHelper.request(this));
+        binding.btnSettings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
     }
 
     @Override
@@ -142,19 +149,22 @@ public class MainActivity extends AppCompatActivity {
         boolean canDraw = Settings.canDrawOverlays(this);
         boolean a11y = ReelAccessibilityService.isConnected();
         boolean running = OverlayService.isRunning();
+        boolean battery = BatteryHelper.isExempt(this);
 
         setRow(binding.rowOverlayStatus, canDraw, R.string.granted, R.string.missing);
         setRow(binding.rowAccessibilityStatus, a11y, R.string.connected, R.string.not_connected);
         setRow(binding.rowBubbleStatus, running, R.string.running, R.string.stopped);
+        setRow(binding.rowBatteryStatus, battery, R.string.unrestricted, R.string.optimized);
 
         binding.btnOverlay.setVisibility(canDraw ? android.view.View.GONE : android.view.View.VISIBLE);
         binding.btnAccessibility.setVisibility(a11y ? android.view.View.GONE : android.view.View.VISIBLE);
+        binding.btnBattery.setVisibility(battery ? android.view.View.GONE : android.view.View.VISIBLE);
 
         binding.btnToggle.setText(running ? R.string.stop_monster : R.string.start_monster);
         binding.btnToggle.setEnabled(running || canDraw);
 
-        binding.statusSummary.setText(
-                canDraw && a11y && running ? R.string.all_set : R.string.setup_needed);
+        // Battery is recommended, not required, so it does not block "all set".
+        binding.statusSummary.setText(canDraw && a11y ? R.string.all_set : R.string.setup_needed);
     }
 
     private void setRow(TextView view, boolean ok, int okText, int badText) {
@@ -164,23 +174,22 @@ public class MainActivity extends AppCompatActivity {
 
     private void toggleMonster() {
         if (OverlayService.isRunning()) {
-            stopService(new Intent(this, OverlayService.class));
+            OverlayLauncher.setEnabled(this, false);
         } else {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, R.string.needs_overlay_toast, Toast.LENGTH_SHORT).show();
                 return;
             }
             requestNotificationPermissionIfNeeded();
-            ContextCompat.startForegroundService(this,
-                    new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_START));
+            OverlayLauncher.setEnabled(this, true);
         }
         binding.getRoot().postDelayed(this::refreshStatus, 300);
     }
 
     private void requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this,
+                        Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
         }
     }
