@@ -93,7 +93,7 @@ public final class DetectorRules {
             "com.google.android.youtube", "YT",
             new String[] { "reel_player_page_container", "reel_recycler", "shorts_player" },
             new String[] { "reel_channel_bar", "reel_player_header_text" },
-            new String[] { "watch_while_layout" },
+            new String[] {}, // no exclude ids until we have real ones
             new String[] { "viewpager" },
             false,
             false);
