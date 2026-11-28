@@ -21,8 +21,8 @@ defaultConfig {
     minSdk 26
     targetSdk 35
     // CI sets these. Local builds fall back to 1 and 0.1.0.
-    versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()
-    versionName System.getenv("VERSION_NAME") ?: "0.1.0"
+    versionCode = Integer.parseInt(System.getenv("VERSION_CODE") ?: "1")
+    versionName = System.getenv("VERSION_NAME") ?: "0.1.0"
 }
 
 signingConfigs {
