@@ -14,13 +14,34 @@ android {
         versionName "0.1.0"
     }
 
-   buildTypes {
+   def keystorePath = System.getenv("KEYSTORE_PATH")
+
+defaultConfig {
+    applicationId "com.example.reelmonster"
+    minSdk 26
+    targetSdk 35
+    // CI sets these. Local builds fall back to 1 and 0.1.0.
+    versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()
+    versionName System.getenv("VERSION_NAME") ?: "0.1.0"
+}
+
+signingConfigs {
+    release {
+        if (keystorePath) {
+            storeFile file(keystorePath)
+            storePassword System.getenv("KEYSTORE_PASSWORD")
+            keyAlias System.getenv("KEY_ALIAS")
+            keyPassword System.getenv("KEY_PASSWORD")
+        }
+    }
+}
+
+buildTypes {
     release {
         minifyEnabled false
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        // Temporary: sign release with the debug key so the APK installs.
-        // Replace with a real keystore before sharing the app publicly.
-        signingConfig signingConfigs.debug
+        // Real key on CI. A local build without the key falls back to the debug key so it still installs.
+        signingConfig keystorePath ? signingConfigs.release : signingConfigs.debug
     }
 }
 
